@@ -100,6 +100,8 @@
     const DEFAULT_PROFILE = {
       income: '',
       monthlyLimit: '',
+      startDate: '',
+      startLimitLeft: '',
       creditPayments: '',
       savings: '',
       sberDebt: '',
@@ -263,6 +265,17 @@
                 <div className="space-y-3">
                   {field('income', 'Доход в месяц, ₽', 'Зарплата и другие поступления', '200000')}
                   {field('monthlyLimit', 'Лимит на жизнь в месяц, ₽', 'Еда, ЖКХ, быт. Дневной лимит посчитается сам', '75000')}
+                  <div>
+                    <label className="block text-sm font-medium text-graphite mb-1">Дата начала учёта</label>
+                    <p className="text-xs text-graphitesoft mb-1">С какого дня ведёшь трекер. От неё считается реальный остаток лимита и дневная норма.</p>
+                    <input
+                      type="date"
+                      value={form.startDate || ''}
+                      onChange={(e) => setForm({ ...form, startDate: e.target.value })}
+                      className="w-full rounded-xl border border-sanddark bg-sand px-4 py-2.5 text-graphite focus:outline-none focus:ring-2 focus:ring-olive/40"
+                    />
+                  </div>
+                  {num(form.startLimitLeft) > 0 || form.startDate ? field('startLimitLeft', 'Остаток лимита на дату начала, ₽', 'Сколько реально осталось тратить в месяце старта (с учётом уже потраченного до учёта). Пусто = весь лимит.', '40000') : null}
                   {field('creditPayments', 'Обязательные платежи в месяц, ₽', 'Кредиты, рассрочки, курсы', '67230')}
                   {field('savings', 'Есть сегодня в накоплениях, ₽', 'Подушка, кубышка, вклады - все свободные накопления', '50000')}
                   {field('dependents', 'Иждивенцы, чел.', 'Дети и другие иждивенцы. Учитываются в Кредитном Радаре (по 20 000 ₽ на человека)', '2')}
@@ -371,6 +384,19 @@
                       <input
                         type="number"
                         min="0"
+                        value={c.debt || ''}
+                        placeholder="Остаток долга ₽"
+                        title="Остаток долга по кредиту, ₽"
+                        onChange={(e) => {
+                          const next = form.credits.slice();
+                          next[i] = { ...next[i], debt: e.target.value };
+                          setForm({ ...form, credits: next });
+                        }}
+                        className="w-28 rounded-xl border border-sanddark bg-sand px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-olive/40"
+                      />
+                      <input
+                        type="number"
+                        min="0"
                         step="0.1"
                         value={c.rate || ''}
                         placeholder="Ставка %"
@@ -407,7 +433,7 @@
                   ))}
                   <button
                     type="button"
-                    onClick={() => setForm({ ...form, credits: [...(Array.isArray(form.credits) ? form.credits : []), { name: '', rate: '', payment: '' }] })}
+                    onClick={() => setForm({ ...form, credits: [...(Array.isArray(form.credits) ? form.credits : []), { name: '', debt: '', rate: '', payment: '' }] })}
                     className="flex items-center gap-2 text-sm font-semibold text-olive hover:text-olivedark transition"
                   >
                     <Icon name="circle-plus" className="w-4 h-4 block" />
@@ -750,6 +776,7 @@
       const [text, setText] = useState('');
       const [deadline, setDeadline] = useState('');
       const [cost, setCost] = useState('');
+      const [goalKind, setGoalKind] = useState('save');
       const [contrib, setContrib] = useState({});
 
       const visible = goals.filter((g) => g.horizon === tab);
@@ -764,6 +791,7 @@
         setGoals([{
           id: Date.now(),
           horizon: tab,
+          kind: goalKind,
           text: t,
           deadline,
           cost: num(cost) > 0 ? String(num(cost)) : '',
@@ -774,6 +802,7 @@
         setText('');
         setDeadline('');
         setCost('');
+        setGoalKind('save');
         setShowForm(false);
       }
 
@@ -803,15 +832,19 @@
       }
 
       // Фабрика Мечты: расчеты по цели с денежной стоимостью
+      // kind 'save' - накопить: сумма индексируется на инфляцию.
+      // kind 'debt' - закрыть долг/кредит: фиксированная сумма, индексации нет
+      // (мы отдаём банку ровно то, что должны).
       function dreamCalc(g) {
         const baseCost = num(g.cost);
         if (baseCost <= 0) return null;
+        const isDebt = g.kind === 'debt';
         const dl = g.deadline || addMonthsISO(today, HORIZON_MONTHS[g.horizon] || 1);
         const created = g.createdAt || today;
         const infl = inflation > 0 ? inflation : 10;
         const monthsLeft = Math.max(monthsBetween(today, dl), 0);
         const years = monthsLeft / 12;
-        const futureCost = Math.round(baseCost * Math.pow(1 + infl / 100, years));
+        const futureCost = isDebt ? baseCost : Math.round(baseCost * Math.pow(1 + infl / 100, years));
         const saved = num(g.saved);
         const sprint = monthsLeft > 0 ? Math.max(Math.round((futureCost - saved) / monthsLeft), 0) : Math.max(futureCost - saved, 0);
         const progress = futureCost > 0 ? Math.min(saved / futureCost, 1) : 0;
@@ -819,7 +852,7 @@
         const elapsed = Math.min(Math.max(monthsBetween(created, today), 0), totalMonths);
         const expected = (futureCost / totalMonths) * elapsed;
         const behind = Math.round(expected - saved);
-        return { dl, futureCost, saved, sprint, progress, behind, monthsLeft };
+        return { dl, futureCost, saved, sprint, progress, behind, monthsLeft, isDebt };
       }
 
       const activeTab = GOAL_TABS.find((t) => t.id === tab);
@@ -904,7 +937,11 @@
                     <div className="mt-3 pl-9">
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-graphitesoft mb-2">
                         <span>Цена сегодня: <b className="text-graphite">{fmt(num(g.cost))}</b></span>
-                        <span>С учетом инфляции {inflation > 0 ? inflation : 10}%: <b className="text-graphite">{fmt(dream.futureCost)}</b></span>
+                        {dream.isDebt ? (
+                          <span>Фиксированная сумма (без индексации): <b className="text-graphite">{fmt(dream.futureCost)}</b></span>
+                        ) : (
+                          <span>С учетом инфляции {inflation > 0 ? inflation : 10}%: <b className="text-graphite">{fmt(dream.futureCost)}</b></span>
+                        )}
                         <span>Микро-спринт: <b className="text-olive">{fmt(dream.sprint)}/мес</b></span>
                       </div>
                       <div className="w-full h-2.5 rounded-full bg-sanddark overflow-hidden">
@@ -975,6 +1012,25 @@
               />
               <div className="flex flex-wrap gap-3">
                 <div>
+                  <label className="block text-xs text-graphitesoft mb-1">Тип цели</label>
+                  <div className="flex rounded-xl border border-sanddark overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setGoalKind('save')}
+                      className={'px-4 py-2.5 text-sm font-medium transition ' + (goalKind === 'save' ? 'bg-olive text-white' : 'bg-white text-graphitesoft')}
+                    >
+                      Накопить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGoalKind('debt')}
+                      className={'px-4 py-2.5 text-sm font-medium transition ' + (goalKind === 'debt' ? 'bg-olive text-white' : 'bg-white text-graphitesoft')}
+                    >
+                      Закрыть долг
+                    </button>
+                  </div>
+                </div>
+                <div>
                   <label className="block text-xs text-graphitesoft mb-1">Дедлайн (необязательно)</label>
                   <input
                     type="date"
@@ -996,7 +1052,9 @@
                 </div>
               </div>
               <p className="text-xs text-graphitesoft">
-                Если указать стоимость, цель станет «денежной»: приложение пересчитает ее с учетом инфляции и разобьет на микро-спринты по месяцам.
+                {goalKind === 'debt'
+                  ? 'Для закрытия долга сумма фиксированная: индексации на инфляцию не будет, считаем ровно вписанную сумму.'
+                  : 'Если указать стоимость, цель станет «денежной»: приложение пересчитает ее с учетом инфляции и разобьет на микро-спринты по месяцам.'}
               </p>
               <div className="flex gap-2">
                 <button
@@ -1131,19 +1189,82 @@
 
     /* ===================== АЧИВКИ ===================== */
 
-    function Achievements({ expenses, zeroDay, todaySpent }) {
-      const weekAgo = daysAgoISO(6);
-      const weekExpenses = expenses.filter((e) => e.date >= weekAgo);
-      const noImpulseWeek = weekExpenses.length > 0 && !weekExpenses.some((e) => (e.category === 'impulse' || e.category === 'other') && e.type !== 'refund');
-      const hasRefund = expenses.some((e) => e.type === 'refund');
-      const hasAutoRepair = expenses.some((e) => e.category === 'auto' && e.type !== 'refund' && e.amount >= 5000);
+    function Achievements({ expenses, zeroDay, todaySpent, monthlyLimit, savings, profile }) {
       const steelDay = zeroDay && todaySpent === 0;
+      const hasRefund = expenses.some((e) => e.type === 'refund');
+
+      const startDate = (profile && profile.startDate) || '';
+      const startMonth = startDate ? startDate.slice(0, 7) : '';
+      const startLimitLeft = num(profile && profile.startLimitLeft);
+      const mk = monthKey();
+
+      // Считаем достижения только за дни, которые реально вёлся учёт:
+      // с даты начала учёта или с первой записанной траты
+      const expenseDates = expenses.map((e) => e.date).sort();
+      const earliestTracked = startDate || (expenseDates.length ? expenseDates[0] : todayStr());
+
+      // Дневная норма для любой даты (в месяце старта учитывает стартовый остаток)
+      function dayTargetFor(iso) {
+        const m = iso.slice(0, 7);
+        const total = new Date(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0).getDate();
+        if (monthlyLimit <= 0) return 0;
+        if (startDate && m === startMonth && startLimitLeft > 0) {
+          const startDay = Number(startDate.slice(8, 10));
+          return Math.max(Math.round(startLimitLeft / (total - startDay + 1)), 1);
+        }
+        return Math.max(Math.round(monthlyLimit / total), 1);
+      }
+
+      function spentOn(iso) {
+        return expenses
+          .filter((e) => e.date === iso)
+          .reduce((s, e) => s + (e.type === 'refund' ? -e.amount : e.amount), 0);
+      }
+
+      // «Железная Дисциплина»: 7 дней подряд без превышения дневного лимита
+      let streak = 0;
+      for (let i = 0; i < 31; i++) {
+        const iso = daysAgoISO(i);
+        if (iso < earliestTracked) break;
+        const target = dayTargetFor(iso);
+        if (target > 0 && spentOn(iso) <= target) streak++;
+        else break;
+      }
+      const ironDiscipline = streak >= 7;
+
+      // «Неделя Спартанца»: 3 дня «0 рублей» за одну календарную неделю
+      let zeroDays = 0;
+      for (let i = 0; i < 7; i++) {
+        const iso = daysAgoISO(i);
+        if (iso < earliestTracked) continue;
+        const hasSpend = expenses.some((e) => e.date === iso && e.type !== 'refund');
+        if (!hasSpend) zeroDays++;
+      }
+      const spartanWeek = zeroDays >= 3;
+
+      const cards = Array.isArray(profile && profile.cards) ? profile.cards : [];
+      const credits = Array.isArray(profile && profile.credits) ? profile.credits : [];
+
+      // «Убийца Долгов»: хотя бы один кредит полностью закрыт (остаток 0, но платёж/ставка были)
+      const debtKiller = credits.some((c) => num(c.debt) === 0 && (num(c.payment) > 0 || num(c.rate) > 0));
+      // «Финансовый Щит»: подушка от 10 000 ₽
+      const shield = savings >= 10000;
+      // «Мастер Грейса»: в этом месяце траты с кредитки были, а долг по ней уже 0
+      const graceMaster = cards.some((c, i) =>
+        num(c.limit) > 0 && num(c.debt) === 0 &&
+        expenses.some((e) => e.source === 'card:' + i && e.date.startsWith(mk) && e.type !== 'refund'));
+      // «Свободный Полёт»: долг по всем кредиткам в нуле
+      const freeFlight = cards.length > 0 && cards.every((c) => num(c.debt) === 0);
 
       const medals = [
-        { id: 'steel',   name: 'Стальной Огурец',     icon: 'crown',          earned: steelDay,      hint: 'Закрой день с чистым расходом 0 ₽ в режиме «День 0»' },
-        { id: 'surgeon', name: 'Финансовый Хирург',   icon: 'stethoscope',    earned: hasRefund,     hint: 'Оформи возврат денег обратно на карту' },
-        { id: 'storm',   name: 'Гроза КБ',            icon: 'shield-check',   earned: noImpulseWeek, hint: 'Неделя без трат в категории «Другое»' },
-        { id: 'guard',   name: 'Защитник Сокола',     icon: 'wrench',         earned: hasAutoRepair, hint: 'Вложись в критический ремонт авто (от 5 000 ₽), чтобы не попасть на дорогой' }
+        { id: 'steel',    name: 'Стальной Огурец',     icon: 'crown',         earned: steelDay,      hint: 'Закрой день с чистым расходом 0 ₽ в режиме «День 0»' },
+        { id: 'surgeon',  name: 'Финансовый Хирург',   icon: 'stethoscope',   earned: hasRefund,     hint: 'Оформи возврат денег обратно на карту' },
+        { id: 'iron',     name: 'Железная Дисциплина', icon: 'shield-check',  earned: ironDiscipline, hint: 'Проведи 7 дней подряд без единого превышения дневного лимита' },
+        { id: 'killer',   name: 'Убийца Долгов',       icon: 'snowflake',     earned: debtKiller,    hint: 'Полностью закрой один кредит, рассрочку или частный долг (остаток долга = 0 ₽)' },
+        { id: 'shield',   name: 'Финансовый Щит',      icon: 'shield',        earned: shield,        hint: 'Сформируй первую подушку безопасности от 10 000 ₽ на накопительном счёте' },
+        { id: 'grace',    name: 'Мастер Грейса',       icon: 'calendar-check', earned: graceMaster,  hint: 'Закрой платёж по кредитной карте в беспроцентный период, не заплатив банку ни рубля процентов' },
+        { id: 'spartan',  name: 'Неделя Спартанца',    icon: 'dumbbell',      earned: spartanWeek,   hint: 'Накопи 3 «Дня 0 рублей» за одну календарную неделю' },
+        { id: 'flight',   name: 'Свободный Полёт',     icon: 'plane',         earned: freeFlight,    hint: 'Выведи общий баланс долгов по кредитным картам в ноль' }
       ];
 
       const earnedCount = medals.filter((m) => m.earned).length;
@@ -1207,7 +1328,9 @@
       const credits = Array.isArray(profile.credits) ? profile.credits : [];
       const free = Math.max(income - monthlyLimit - creditPayments, 0);
 
-      const refiCandidates = credits.filter((c) => num(c.rate) > 0 && num(c.rate) > cbr + 3);
+      // Реальная рыночная надбавка банков к ключевой ставке для потребкредитов: +14%
+      const BANK_MARKUP = 14;
+      const refiCandidates = credits.filter((c) => num(c.rate) > 0 && num(c.rate) > cbr + BANK_MARKUP);
 
       return (
         <section className="card p-5">
@@ -1220,6 +1343,21 @@
           </p>
 
           <div className="space-y-4">
+            {/* Мои кредиты: сводка с остатком долга */}
+            {credits.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-olive">Мои кредиты</p>
+                {credits.map((c, i) => (
+                  <div key={i} className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-sanddark bg-sand px-4 py-2.5 text-sm">
+                    <span className="font-semibold text-graphite">{c.name || 'Кредит ' + (i + 1)}</span>
+                    <span className="text-graphitesoft">ставка <b className="text-graphite">{num(c.rate) > 0 ? num(c.rate) + '%' : '—'}</b></span>
+                    <span className="text-graphitesoft">платёж <b className="text-graphite">{num(c.payment) > 0 ? fmt(c.payment) : '—'}</b></span>
+                    <span className="text-graphitesoft ml-auto">остаток долга <b className={'font-bold ' + (num(c.debt) > 0 ? 'text-graphite' : 'text-olive')}>{num(c.debt) > 0 ? fmt(c.debt) : '0 ₽'}</b></span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {/* Рефинансирование */}
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-olive">Рефинансирование</p>
@@ -1229,10 +1367,10 @@
                 </AdvicePlaque>
               ) : refiCandidates.length > 0 ? (
                 refiCandidates.map((c, i) => {
-                  const save = Math.max(Math.round(num(c.payment) * (num(c.rate) - (cbr + 3)) / num(c.rate)), 0);
+                  const save = Math.max(Math.round(num(c.payment) * (num(c.rate) - (cbr + BANK_MARKUP)) / num(c.rate)), 0);
                   return (
                     <AdvicePlaque key={i} tone="ok" icon="flame">
-                      ВЫГОДНО! Ставка ЦБ ({cbr}%) + 3% ниже твоего кредита «{c.name || 'Без названия'}» ({num(c.rate)}%).
+                      ВЫГОДНО! Ставка ЦБ ({cbr}%) + {BANK_MARKUP}% ниже твоего кредита «{c.name || 'Без названия'}» ({num(c.rate)}%).
                       Пора подавать заявку на рефинансирование - это сэкономит примерно {fmt(save)} в месяц.
                     </AdvicePlaque>
                   );
@@ -1243,7 +1381,7 @@
                 </AdvicePlaque>
               ) : (
                 <AdvicePlaque tone="neutral" icon="info">
-                  Пока нет кредитов, которые выгодно рефинансировать (ставка ЦБ + 3% не ниже твоих ставок).
+                  Пока нет кредитов, которые выгодно рефинансировать (ставка ЦБ + 14% не ниже твоих ставок).
                 </AdvicePlaque>
               )}
             </div>
@@ -1474,6 +1612,8 @@
       function distribute() {
         if (onAddSavings && save > 0) onAddSavings(save);
         setDone(true);
+        // Окно закрывается само через пару секунд после распределения
+        setTimeout(() => setOpen(false), 2500);
       }
 
       return (
@@ -1539,7 +1679,15 @@
                 {done ? (
                   <div className="mt-4 rounded-xl bg-olive/10 border border-olive/30 px-4 py-3 text-center">
                     <p className="text-sm font-semibold text-olive">{fmt(save)} зачислены в Накопления!</p>
-                    <p className="text-xs text-graphitesoft mt-1">Жесткий пул и конверт радостей распредели по своим правилам.</p>
+                    <p className="text-xs text-graphitesoft mt-1">
+                      Проверь блок «Накопления» в разделе «Тактический контроль». Окно закроется само.
+                    </p>
+                    <button
+                      onClick={() => setOpen(false)}
+                      className="mt-2 rounded-lg border border-olive/50 text-olive text-xs font-semibold px-4 py-1.5 hover:bg-olive hover:text-white transition"
+                    >
+                      Закрыть сейчас
+                    </button>
                   </div>
                 ) : (
                   <button
@@ -1920,6 +2068,13 @@
       const savings = num(p.savings);
       const cards = p.cards;
 
+      // Дата начала учёта и остаток лимита на момент старта (баг-фикс:
+      // иначе при старте с середины месяца трекер разрешал тратить весь лимит)
+      const startDate = p.startDate || '';
+      const startMonth = startDate ? startDate.slice(0, 7) : '';
+      const startLimitLeft = num(p.startLimitLeft);
+      const limitForMonth = (startMonth === monthKey() && startLimitLeft > 0) ? startLimitLeft : monthlyLimit;
+
       const today = todayStr();
       const zeroDay = zeroDayDate === today;
 
@@ -1930,8 +2085,11 @@
       const monthSpent = monthExpenses.reduce((s, e) => s + (e.type === 'refund' ? -e.amount : e.amount), 0);
       const hasRefundToday = todayExpenses.some((e) => e.type === 'refund');
 
-      const dayTarget = monthlyLimit > 0 ? Math.round(monthlyLimit / daysInMonth()) : 0;
-      const monthRemaining = monthlyLimit - monthSpent;
+      // Дневная норма считается от РЕАЛЬНОГО остатка лимита на остаток дней месяца
+      const dayOfMonthNow = new Date().getDate();
+      const daysRemaining = daysInMonth() - dayOfMonthNow + 1;
+      const monthRemaining = limitForMonth - monthSpent;
+      const dayTarget = limitForMonth > 0 ? Math.max(Math.round(monthRemaining / daysRemaining), 0) : 0;
       const cashFree = income - monthlyLimit - creditPayments;
 
       // delta > 0: деньги ушли из источника (долг карты растет, накопления падают)
@@ -2078,7 +2236,7 @@
             </div>
 
             {/* БЛОК: УМНЫЙ СОВЕТ ПО СКОРОСТИ ТРАТ */}
-            <SmartAdvice monthSpent={monthSpent} monthlyLimit={monthlyLimit} />
+            <SmartAdvice monthSpent={monthSpent} monthlyLimit={limitForMonth} />
 
             {/* БЛОК: ДНЕВНОЙ ЛИМИТ + ВВОД ТРАТ */}
             <section className="grid md:grid-cols-2 gap-6">
@@ -2198,7 +2356,11 @@
                     {fmt(monthRemaining)}
                   </span>
                 </div>
-                <p className="text-xs text-graphitesoft mt-1">из {fmt(monthlyLimit)} на {monthLabel()}</p>
+                <p className="text-xs text-graphitesoft mt-1">
+                  из {fmt(limitForMonth)} на {monthLabel()}
+                  {startDate && startMonth === monthKey() && ' · учёт с ' + fmtDateRu(startDate)}
+                  {limitForMonth > 0 && ' · осталось ' + daysRemaining + ' ' + plural(daysRemaining, 'день', 'дня', 'дней') + ' · в день ~' + fmt(dayTarget)}
+                </p>
               </div>
             </section>
 
@@ -2321,7 +2483,14 @@
             </section>
 
             {/* БЛОК: АЧИВКИ */}
-            <Achievements expenses={expenses} zeroDay={zeroDay} todaySpent={todaySpent} />
+            <Achievements
+              expenses={expenses}
+              zeroDay={zeroDay}
+              todaySpent={todaySpent}
+              monthlyLimit={limitForMonth}
+              savings={savings}
+              profile={p}
+            />
 
             {/* БЛОК: AI-СОВЕТНИК (МАКРО) */}
             <AiAdvisor profile={p} income={income} monthlyLimit={monthlyLimit} creditPayments={creditPayments} />
